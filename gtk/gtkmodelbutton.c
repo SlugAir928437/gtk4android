@@ -1505,10 +1505,18 @@ gesture_pressed (GtkGestureClick *gesture,
                  double           y,
                  GtkWidget       *widget)
 {
+  GdkDevice *device;
+
   if (gtk_widget_get_focus_on_click (widget) && !gtk_widget_has_focus (widget))
     gtk_widget_grab_focus (widget);
 
-  gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+  /* Do not immediately claim touch sequences: inside a popover menu the
+   * surrounding GtkScrolledWindow needs a chance to claim the sequence and
+   * turn a drag into a scroll.  A plain tap still emits clicked on release;
+   * a drag cancels the click via GtkGestureClick's drag threshold. */
+  device = gtk_gesture_get_device (GTK_GESTURE (gesture));
+  if (!device || gdk_device_get_source (device) != GDK_SOURCE_TOUCHSCREEN)
+    gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_CLAIMED);
 }
 
 static void

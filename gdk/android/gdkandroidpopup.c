@@ -44,6 +44,9 @@ gdk_android_popup_present (GdkPopup       *popup,
   g_debug("TRACE: Android.Popup: present called %p", popup);
   surface_impl->visible = TRUE;
 
+  self->requested_width = width;
+  self->requested_height = height;
+
   gdk_popup_layout_ref (layout);
   g_clear_pointer (&self->layout, gdk_popup_layout_unref);
   self->layout = layout;
@@ -231,7 +234,8 @@ gdk_android_popup_reposition (GdkAndroidSurface *surface_impl)
     return;
 
   gdk_android_popup_present ((GdkPopup *) self,
-                             surface->width, surface->height,
+                             self->requested_width > 0 ? self->requested_width : surface->width,
+                             self->requested_height > 0 ? self->requested_height : surface->height,
                              self->layout);
 }
 

@@ -906,14 +906,42 @@ static __thread JNIEnv *gdk_android_thread_env = NULL;
 JNIEnv *
 gdk_android_get_env (void)
 {
-  if (gdk_android_thread_env)
-    return gdk_android_thread_env;
   if (G_UNLIKELY (!gdk_android_vm))
     return NULL;
-  gint rc = (*gdk_android_vm)->GetEnv (gdk_android_vm, (void **) &gdk_android_thread_env, JNI_VERSION_1_6);
-  if (G_UNLIKELY (rc != JNI_OK))
-    g_critical ("Unable to get env for the current thread. Is is attached?");
-  return gdk_android_thread_env;
+
+  /* Always ask the VM for the current thread's env. A cached pointer can
+   * become stale when ART detaches an exiting thread before GLib runs its
+   * GPrivate/TLS destructors; using it there aborts under CheckJNI. */
+  JNIEnv *env = NULL;
+  gint rc = (*gdk_android_vm)->GetEnv (gdk_android_vm, (void **) &env, JNI_VERSION_1_6);
+  if (G_LIKELY (rc == JNI_OK))
+    {
+      gdk_android_thread_env = env;
+      return env;
+    }
+
+  if (rc == JNI_EDETACHED)
+    {
+      JavaVMAttachArgs args = {
+        .version = JNI_VERSION_1_6,
+        .name = "GDK Thread Environment",
+        .group = NULL
+      };
+      rc = (*gdk_android_vm)->AttachCurrentThreadAsDaemon (gdk_android_vm, (void **) &env, &args);
+      if (G_LIKELY (rc == JNI_OK))
+        {
+          gdk_android_thread_env = env;
+          return env;
+        }
+      g_critical ("Unable to attach current thread to the JVM");
+    }
+  else
+    {
+      g_critical ("Unable to get env for the current thread. Is it attached?");
+    }
+
+  gdk_android_thread_env = NULL;
+  return NULL;
 }
 
 GdkAndroidThreadGuard

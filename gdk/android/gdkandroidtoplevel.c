@@ -80,6 +80,18 @@ _gdk_android_toplevel_bind_native (JNIEnv *env, jobject this,
   GdkAndroidToplevel *self = g_hash_table_lookup (display->surfaces, (gpointer) native_identifier);
   gdk_android_check_toplevel_throw (self, this);
 
+  /* A spawned Activity may arrive after the toplevel was already hidden
+   * (LibreOffice creates and hides short-lived VCL frames).  Reject the stale
+   * binding so ToplevelActivity can finish itself instead of showing an empty
+   * Activity over the real document window. */
+  if (!((GdkAndroidSurface *) self)->visible)
+    {
+      jthrowable exception = (*env)->NewObject (env, gdk_android_get_java_cache ()->surface_exception.klass, gdk_android_get_java_cache ()->surface_exception.constructor, this);
+      (*env)->Throw (env, exception);
+      (*env)->DeleteLocalRef (env, exception);
+      return;
+    }
+
   g_debug ("TRACE: Toplevel.BindNative (%p)", self);
 
   if (self->activity)
@@ -355,10 +367,13 @@ gdk_android_toplevel_finalize (GObject *object)
     }
 
   JNIEnv *env = gdk_android_get_env ();
-  if (self->activity)
-    (*env)->DeleteGlobalRef (env, self->activity);
-  if (self->intent)
-    (*env)->DeleteGlobalRef (env, self->intent);
+  if (env)
+    {
+      if (self->activity)
+        (*env)->DeleteGlobalRef (env, self->activity);
+      if (self->intent)
+        (*env)->DeleteGlobalRef (env, self->intent);
+    }
   G_OBJECT_CLASS (gdk_android_toplevel_parent_class)->finalize (object);
 }
 

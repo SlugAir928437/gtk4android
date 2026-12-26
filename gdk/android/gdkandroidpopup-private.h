@@ -39,6 +39,8 @@ struct _GdkAndroidPopup
 
   GdkPopupLayout *layout;
   GdkRectangle popup_bounds;
+  int requested_width;
+  int requested_height;
 };
 
 G_END_DECLS

@@ -613,6 +613,196 @@ gtk_popover_menu_bar_unroot (GtkWidget *widget)
   GTK_WIDGET_CLASS (gtk_popover_menu_bar_parent_class)->unroot (widget);
 }
 
+/* Android phone-width menubars: flow items onto multiple rows instead of
+ * letting the menubar run off-screen. Desktop keeps the stock single row.
+ */
+#define GTK_TYPE_POPOVER_MENU_BAR_FLOW_LAYOUT (gtk_popover_menu_bar_flow_layout_get_type ())
+G_DECLARE_FINAL_TYPE (GtkPopoverMenuBarFlowLayout, gtk_popover_menu_bar_flow_layout,
+                      GTK, POPOVER_MENU_BAR_FLOW_LAYOUT, GtkLayoutManager)
+
+struct _GtkPopoverMenuBarFlowLayout
+{
+  GtkLayoutManager parent;
+};
+
+G_DEFINE_TYPE (GtkPopoverMenuBarFlowLayout, gtk_popover_menu_bar_flow_layout, GTK_TYPE_LAYOUT_MANAGER)
+
+static GtkSizeRequestMode
+gtk_popover_menu_bar_flow_layout_get_request_mode (GtkLayoutManager *layout,
+                                                   GtkWidget        *widget)
+{
+  (void) layout;
+  (void) widget;
+  return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
+}
+
+static void
+gtk_popover_menu_bar_flow_layout_measure (GtkLayoutManager *layout,
+                                          GtkWidget        *widget,
+                                          GtkOrientation    orientation,
+                                          int               for_size,
+                                          int              *minimum,
+                                          int              *natural,
+                                          int              *minimum_baseline,
+                                          int              *natural_baseline)
+{
+  GtkWidget *child;
+
+  *minimum_baseline = -1;
+  *natural_baseline = -1;
+
+  if (orientation == GTK_ORIENTATION_HORIZONTAL)
+    {
+      int max_min = 0;
+      int sum_nat = 0;
+
+      for (child = gtk_widget_get_first_child (widget);
+           child != NULL;
+           child = gtk_widget_get_next_sibling (child))
+        {
+          int cmin, cnat;
+
+          if (!gtk_widget_should_layout (child))
+            continue;
+
+          gtk_widget_measure (child, GTK_ORIENTATION_HORIZONTAL, -1,
+                              &cmin, &cnat, NULL, NULL);
+          max_min = MAX (max_min, cmin);
+          sum_nat += cnat;
+        }
+
+      *minimum = max_min;
+      *natural = MAX (max_min, sum_nat);
+      return;
+    }
+
+  if (for_size < 0)
+    {
+      int max_min = 0;
+      int max_nat = 0;
+
+      for (child = gtk_widget_get_first_child (widget);
+           child != NULL;
+           child = gtk_widget_get_next_sibling (child))
+        {
+          int cmin, cnat;
+
+          if (!gtk_widget_should_layout (child))
+            continue;
+
+          gtk_widget_measure (child, GTK_ORIENTATION_VERTICAL, -1,
+                              &cmin, &cnat, NULL, NULL);
+          max_min = MAX (max_min, cmin);
+          max_nat = MAX (max_nat, cnat);
+        }
+
+      *minimum = max_min;
+      *natural = max_nat;
+      return;
+    }
+
+  /* Flow children into rows of the given width and report total height. */
+  {
+    int x = 0, total = 0, row_h = 0;
+
+    for (child = gtk_widget_get_first_child (widget);
+         child != NULL;
+         child = gtk_widget_get_next_sibling (child))
+      {
+        int cmin_w, cnat_w, cmin_h, cnat_h, cw;
+
+        if (!gtk_widget_should_layout (child))
+          continue;
+
+        gtk_widget_measure (child, GTK_ORIENTATION_HORIZONTAL, -1,
+                            &cmin_w, &cnat_w, NULL, NULL);
+        cw = MIN (cnat_w, for_size);
+        gtk_widget_measure (child, GTK_ORIENTATION_VERTICAL, cw,
+                            &cmin_h, &cnat_h, NULL, NULL);
+
+        if (x > 0 && x + cw > for_size)
+          {
+            total += row_h;
+            x = 0;
+            row_h = 0;
+          }
+        x += cw;
+        row_h = MAX (row_h, cnat_h);
+      }
+
+    total += row_h;
+    *minimum = total;
+    *natural = total;
+  }
+}
+
+static void
+gtk_popover_menu_bar_flow_layout_allocate (GtkLayoutManager *layout,
+                                           GtkWidget        *widget,
+                                           int               width,
+                                           int               height,
+                                           int               baseline)
+{
+  GtkWidget *child;
+  int x = 0, y = 0, row_h = 0;
+
+  (void) layout;
+  (void) height;
+  (void) baseline;
+
+  if (width <= 0)
+    return;
+
+  for (child = gtk_widget_get_first_child (widget);
+       child != NULL;
+       child = gtk_widget_get_next_sibling (child))
+    {
+      int cmin_w, cnat_w, cmin_h, cnat_h, cmin_b, cnat_b, cw;
+      GtkAllocation alloc;
+
+      if (!gtk_widget_should_layout (child))
+        continue;
+
+      gtk_widget_measure (child, GTK_ORIENTATION_HORIZONTAL, -1,
+                          &cmin_w, &cnat_w, NULL, NULL);
+      cw = MIN (cnat_w, width);
+      gtk_widget_measure (child, GTK_ORIENTATION_VERTICAL, cw,
+                          &cmin_h, &cnat_h, &cmin_b, &cnat_b);
+
+      if (x > 0 && x + cw > width)
+        {
+          x = 0;
+          y += row_h;
+          row_h = 0;
+        }
+
+      alloc.x = x;
+      alloc.y = y;
+      alloc.width = cw;
+      alloc.height = cnat_h;
+      gtk_widget_size_allocate (child, &alloc, cnat_b >= 0 ? cnat_b : -1);
+
+      x += cw;
+      row_h = MAX (row_h, cnat_h);
+    }
+}
+
+static void
+gtk_popover_menu_bar_flow_layout_class_init (GtkPopoverMenuBarFlowLayoutClass *klass)
+{
+  GtkLayoutManagerClass *layout_class = GTK_LAYOUT_MANAGER_CLASS (klass);
+
+  layout_class->get_request_mode = gtk_popover_menu_bar_flow_layout_get_request_mode;
+  layout_class->measure = gtk_popover_menu_bar_flow_layout_measure;
+  layout_class->allocate = gtk_popover_menu_bar_flow_layout_allocate;
+}
+
+static void
+gtk_popover_menu_bar_flow_layout_init (GtkPopoverMenuBarFlowLayout *self)
+{
+  (void) self;
+}
+
 static void
 gtk_popover_menu_bar_class_init (GtkPopoverMenuBarClass *klass)
 {
@@ -641,7 +831,7 @@ gtk_popover_menu_bar_class_init (GtkPopoverMenuBarClass *klass)
 
   g_object_class_install_properties (object_class, LAST_PROP, bar_props);
 
-  gtk_widget_class_set_layout_manager_type (widget_class, GTK_TYPE_BOX_LAYOUT);
+  gtk_widget_class_set_layout_manager_type (widget_class, GTK_TYPE_POPOVER_MENU_BAR_FLOW_LAYOUT);
   gtk_widget_class_set_css_name (widget_class, I_("menubar"));
   gtk_widget_class_set_accessible_role (widget_class, GTK_ACCESSIBLE_ROLE_MENU_BAR);
 }

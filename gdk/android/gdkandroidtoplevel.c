@@ -569,8 +569,11 @@ gdk_android_toplevel_hide (GdkSurface *surface)
   GdkAndroidToplevel *self = (GdkAndroidToplevel *) surface;
   GDK_SURFACE_CLASS (gdk_android_toplevel_parent_class)->hide (surface);
 
-  JNIEnv *env = gdk_android_get_env ();
-  (*env)->CallVoidMethod (env, self->activity, gdk_android_get_java_cache ()->a_activity.finish);
+  if (self->activity)
+    {
+      JNIEnv *env = gdk_android_get_env ();
+      (*env)->CallVoidMethod (env, self->activity, gdk_android_get_java_cache ()->a_activity.finish);
+    }
 }
 
 static gboolean
